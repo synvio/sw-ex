@@ -1,12 +1,9 @@
 defmodule SwEx do
   @moduledoc """
-  Documentation for `SwEx`.
+  Sliding window rate limiter backed by Redis (Redix).
   """
-  alias Redix
 
-  def connect(host, port) do
-    Redix.start_link(host: host, port: port)
-  end
+  @conn :redix
 
   @lua_script """
   local key = KEYS[1]
@@ -30,12 +27,17 @@ defmodule SwEx do
   end
   """
 
-  def limit(conn, key, limit, window_size) do
+  @doc """
+  Check whether `key` is allowed under a sliding window.
+
+  Uses the supervised Redix connection named `:redix`.
+  """
+  def limit(key, limit, window_size) do
     now = System.system_time(:millisecond)
-    key = "sliding:#{key}"
+    redis_key = "sliding:#{key}"
     ttl = div(window_size, 1000) + 1
 
-    case Redix.command(conn, ["EVAL", @lua_script, 1, key, now, window_size, limit, ttl]) do
+    case Redix.command(@conn, ["EVAL", @lua_script, 1, redis_key, now, window_size, limit, ttl]) do
       {:ok, [1, remaining]} -> {:allow, remaining}
       {:ok, [0, _]} -> {:deny, 0}
       {:error, _} -> {:allow, limit}
